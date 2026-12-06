@@ -1,3 +1,5 @@
+import { getUserScopedKey } from "./storage-keys";
+export { getUserScopedKey } from "./storage-keys";
 import type { LearningMap } from "@/types/map";
 import { saveMapToSupabase } from "@/lib/maps/persistence";
 import { sampleMaps } from "@/data/sample-maps";
@@ -7,9 +9,6 @@ export const BASE_STORAGE_KEY_MAPS = "bibble-maps";
 export const BASE_STORAGE_KEY_DELETED = "bibble-deleted-maps";
 const CHANGE_EVENT = "bibble-storage-change";
 
-export function getUserScopedKey(baseKey: string, userId?: string | null): string {
-  return `${baseKey}:${userId?.trim() || "guest"}`;
-}
 
 function readMaps(key: string): LearningMap[] {
   const raw = window.localStorage.getItem(key);

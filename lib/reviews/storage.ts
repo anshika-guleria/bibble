@@ -1,4 +1,7 @@
 import type { NodeReviewRecord, SubmitReviewInput } from "@/types/review";
+import type { DueReviewItem } from "@/types/review";
+import type { LearningMap } from "@/types/map";
+import { validateReviewCard, type StaleReviewReason } from "./content";
 import { buildReviewRecord } from "./scheduler";
 
 export const REVIEW_CHANGE_EVENT = "bibble-review-changed";
@@ -104,6 +107,27 @@ export function submitReviewIdempotent(
   const record = buildReviewRecord(existing, input, userId);
   saveReview(storage, record);
   return { record, isDuplicate: false };
+}
+
+export type ContentReviewResult = { status: "accepted"; record: NodeReviewRecord; isDuplicate: boolean } | { status: "stale"; reason: StaleReviewReason };
+/** Interactive grading requires a fresh map snapshot and a versioned card. */
+export function submitContentReview(storage: Storage, userId: string | null, item: DueReviewItem, input: SubmitReviewInput, maps: LearningMap[]): ContentReviewResult {
+  if (item.userId !== userId || (activeReviewUser !== undefined && activeReviewUser !== userId)) return { status: "stale", reason: "identity" };
+  if (item.mapId !== input.mapId || item.nodeId !== input.nodeId || item.contentRevision !== input.expectedContentRevision) throw new Error("Submission does not match the displayed card");
+  const existing = loadReview(storage, userId, input.mapId, input.nodeId);
+  const receipt = existing?.history.find(entry => entry.idempotencyKey === input.idempotencyKey);
+  if (receipt) {
+    if (receipt.contentRevision !== input.expectedContentRevision || receipt.rating !== input.rating) throw new Error("Review submission key was reused with different content or rating");
+    return { status: "accepted", record: existing!, isDuplicate: true };
+  }
+  const reason = validateReviewCard(item, userId, maps);
+  if (reason) return { status: "stale", reason };
+  // Changed content starts a fresh learning interval, retaining the historical audit.
+  const previous = existing?.contentRevision && existing.contentRevision !== item.contentRevision
+    ? { ...existing, repetitions: 0, intervalDays: 0, easeFactor: 2.5, lastReviewedAt: "" } : existing;
+  const record = buildReviewRecord(previous, input, userId);
+  saveReview(storage, record);
+  return { status: "accepted", record, isDuplicate: false };
 }
 
 /**

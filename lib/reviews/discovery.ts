@@ -2,6 +2,7 @@ import type { LearningMap } from "@/types/map";
 import type { DueReviewItem } from "@/types/review";
 import { getDueReviews } from "./queue";
 import { loadAllReviews } from "./storage";
+import { reviewContentRevision } from "./content";
 import { SM2_ALGORITHM_VERSION } from "./scheduler";
 export function discoverReviews(
   storage: Storage,
@@ -34,6 +35,8 @@ export function discoverReviews(
         continue;
       fresh.push({
         id: `${map.id}:${node.id}`,
+        contentRevision: reviewContentRevision(node),
+        contentSnapshot: structuredClone(node),
         userId,
         mapId: map.id,
         nodeId: node.id,

@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { LearningMap } from "@/types/map";
+import type { DueReviewItem } from "@/types/review";
+import { discoverReviews } from "@/lib/reviews/discovery";
+import { validateReviewCard } from "@/lib/reviews/content";
+import { loadReview, setReviewIdentity, submitContentReview } from "@/lib/reviews/storage";
+import { ReviewSessionModal } from "./review-session-modal";
+const queue = vi.hoisted(() => ({ ready: true, dueItems: [] as DueReviewItem[], analytics: { totalReviews: 0, retention: null, nextDueAt: null }, refresh: vi.fn(), getBibbleDetails: vi.fn(), validateCard: vi.fn(), getCurrentCard: vi.fn(), submitCardReview: vi.fn() }));
+vi.mock("@/hooks/use-review-queue", () => ({ useReviewQueue: () => queue }));
+vi.mock("@/components/auth/map-session-provider", () => ({ useMapSession: () => 'u' }));
+vi.mock("@/hooks/use-dialog", () => ({ useDialog: () => ({ current: null }) }));
+let maps: LearningMap[];
+beforeEach(() => {
+  vi.clearAllMocks();
+  const values = new Map<string, string>();
+  const storage: Storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value); }, removeItem: key => { values.delete(key); }, key: index => [...values.keys()][index] ?? null, clear: () => values.clear(), get length() { return values.size; } };
+  Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
+  setReviewIdentity('u');
+  maps = [{ id: 'map', title: 'Map', description: '', category: 'Study', accent: '#000', edges: [], bibbles: [{ id: 'node', title: 'Prompt', notes: 'Original answer', status: 'completed', progress: 100, position: { x: 0, y: 0 } }] }];
+  queue.dueItems = discoverReviews(window.localStorage, 'u', maps).items;
+  queue.validateCard.mockImplementation(item => validateReviewCard(item, 'u', maps));
+  queue.getCurrentCard.mockImplementation(() => discoverReviews(window.localStorage, 'u', maps).items[0] ?? null);
+  queue.submitCardReview.mockImplementation((item, rating, key) => submitContentReview(window.localStorage, 'u', item, { mapId: item.mapId, nodeId: item.nodeId, rating, idempotencyKey: key, expectedContentRevision: item.contentRevision }, maps));
+});
+afterEach(cleanup);
+it('blocks an edit before reveal, then refreshes and grades the new card', () => {
+  render(<ReviewSessionModal open onClose={() => {}} />);
+  maps[0].bibbles[0].notes = 'Changed answer';
+  fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+  expect(screen.getByRole('alert').textContent).toContain('schedule has not been advanced');
+  expect(loadReview(window.localStorage, 'u', 'map', 'node')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh card' }));
+  fireEvent.click(screen.getByRole('button', { name: /Reveal Details/ }));
+  expect(screen.getByText('Changed answer')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: /Good/ }));
+  expect(loadReview(window.localStorage, 'u', 'map', 'node')?.history).toHaveLength(1);
+});
+it('keeps the revealed answer stable, rejects an edit at grade, and skips without analytics credit', () => {
+  const completed = vi.fn(); render(<ReviewSessionModal open onClose={() => {}} onComplete={completed} />);
+  fireEvent.click(screen.getByRole('button', { name: /Reveal Details/ }));
+  expect(screen.getByText('Original answer')).toBeDefined();
+  maps[0].bibbles[0].notes = 'Changed answer';
+  fireEvent.keyDown(window, { key: '3' });
+  expect(loadReview(window.localStorage, 'u', 'map', 'node')).toBeNull();
+  expect(screen.getByText('Original answer')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Skip card' }));
+  expect(completed).toHaveBeenCalledWith(expect.objectContaining({ totalReviewed: 0, cardsSkippedCount: 1 }));
+});
+it('reuses the same attempt key after an uncertain save and never schedules twice', () => {
+  const submit = queue.submitCardReview.getMockImplementation()!;
+  let failed = false;
+  queue.submitCardReview.mockImplementation((...args) => { const result = submit(...args); if (!failed) { failed = true; throw Error('Uncertain response'); } return result; });
+  render(<ReviewSessionModal open onClose={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: /Reveal Details/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Good/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Good/ }));
+  expect(queue.submitCardReview.mock.calls[0][2]).toBe(queue.submitCardReview.mock.calls[1][2]);
+  expect(loadReview(window.localStorage, 'u', 'map', 'node')?.history).toHaveLength(1);
+});

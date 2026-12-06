@@ -35,9 +35,10 @@ function ActiveReviewSession({
   queue,
 }: ReviewSessionModalProps & { queue: ReturnType<typeof useReviewQueue> }) {
   const dialogRef = useDialog<HTMLDivElement>(open, onClose);
-  const { dueItems, submitCardReview, getBibbleDetails, refresh } = queue;
+  const { dueItems, submitCardReview, getBibbleDetails, refresh, validateCard, getCurrentCard } = queue;
   const [, setRerenderKey] = useState(0);
   const [saveError, setSaveError] = useState("");
+  const [staleReason, setStaleReason] = useState<string | null>(null);
   // Snapshot the starting queue once. Storage notifications must not reset a live session.
   const [manager] = useState(() => {
     const session = new ReviewSessionManager(dueItems);
@@ -56,20 +57,25 @@ function ActiveReviewSession({
 
   const currentBibble = useMemo(() => {
     if (!currentItem) return null;
-    return getBibbleDetails(currentItem.mapId, currentItem.nodeId);
+    return currentItem.contentSnapshot ?? getBibbleDetails(currentItem.mapId, currentItem.nodeId);
   }, [currentItem, getBibbleDetails]);
 
   const handleReveal = useCallback(() => {
-    if (!manager || manager.getState() !== "prompt") return;
+    if (!manager || manager.getState() !== "prompt" || !currentItem || staleReason) return;
+    try {
+      const reason = validateCard(currentItem);
+      if (reason) { setStaleReason(reason); return; }
+    } catch { setSaveError("Current map content could not be checked. Refresh or skip this card."); return; }
     manager.reveal();
     setRerenderKey((k) => k + 1);
-  }, [manager]);
+  }, [manager, currentItem, staleReason, validateCard]);
 
   const handleGrade = useCallback(
     (rating: ReviewRating) => {
-      if (!manager || !currentItem || manager.getState() !== "revealed") return;
+      if (!manager || !currentItem || manager.getState() !== "revealed" || staleReason) return;
       try {
-        submitCardReview(currentItem, rating);
+        const result = submitCardReview(currentItem, rating, manager.getSubmissionKey());
+        if (result.status === "stale") { setStaleReason(result.reason); return; }
         setSaveError("");
       } catch {
         setSaveError(
@@ -85,8 +91,22 @@ function ActiveReviewSession({
         onComplete?.(manager.getAnalytics());
       }
     },
-    [manager, currentItem, submitCardReview, refresh, onComplete],
+    [manager, currentItem, staleReason, submitCardReview, refresh, onComplete],
   );
+
+  const refreshCurrentCard = () => {
+    if (!currentItem) return;
+    try {
+      const replacement = getCurrentCard(currentItem);
+      if (!replacement) { setSaveError("This card is unavailable or no longer due. Skip it to continue."); return; }
+      manager.replaceCurrentItem(replacement); setStaleReason(null); setSaveError(""); setRerenderKey(key => key + 1);
+    } catch { setSaveError("The current card could not be refreshed. Its schedule was not changed."); }
+  };
+  const skipCurrentCard = () => {
+    const result = manager.skipCurrent();
+    setStaleReason(null); setSaveError(""); setRerenderKey(key => key + 1);
+    if (result.isSessionFinished) { refresh(); onComplete?.(manager.getAnalytics()); }
+  };
 
   // Keyboard shortcut listener
   useEffect(() => {
@@ -168,6 +188,11 @@ function ActiveReviewSession({
 
         <div className={styles.content}>
           {saveError && <p role="alert">{saveError}</p>}
+          {(staleReason || saveError) && <section aria-label="Card recovery">
+            {staleReason && <p role="alert">This card changed, was removed, or belongs to another session. Its schedule has not been advanced.</p>}
+            <button type="button" className={styles.revealBtn} onClick={refreshCurrentCard}>Refresh card</button>
+            <button type="button" className={styles.closeBtn} onClick={skipCurrentCard}>Skip card</button>
+          </section>}
           {currentState === "finished" ? (
             <div className={styles.celebrationContainer}>
               <div className={styles.celebrationIcon}>
@@ -261,6 +286,7 @@ function ActiveReviewSession({
                     type="button"
                     className={styles.revealBtn}
                     onClick={handleReveal}
+                    disabled={Boolean(staleReason)}
                   >
                     <span>Reveal Details</span>
                     <span className={styles.shortcutHint}>Space</span>
@@ -322,6 +348,7 @@ function ActiveReviewSession({
                       type="button"
                       className={`${styles.gradeBtn} ${styles.gradeAgain}`}
                       onClick={() => handleGrade("again")}
+                      disabled={Boolean(staleReason)}
                     >
                       <span className={styles.keyKbd}>1</span>
                       <span>Again</span>
@@ -330,6 +357,7 @@ function ActiveReviewSession({
                       type="button"
                       className={`${styles.gradeBtn} ${styles.gradeHard}`}
                       onClick={() => handleGrade("hard")}
+                      disabled={Boolean(staleReason)}
                     >
                       <span className={styles.keyKbd}>2</span>
                       <span>Hard</span>
@@ -338,6 +366,7 @@ function ActiveReviewSession({
                       type="button"
                       className={`${styles.gradeBtn} ${styles.gradeGood}`}
                       onClick={() => handleGrade("good")}
+                      disabled={Boolean(staleReason)}
                     >
                       <span className={styles.keyKbd}>3</span>
                       <span>Good</span>
@@ -346,6 +375,7 @@ function ActiveReviewSession({
                       type="button"
                       className={`${styles.gradeBtn} ${styles.gradeEasy}`}
                       onClick={() => handleGrade("easy")}
+                      disabled={Boolean(staleReason)}
                     >
                       <span className={styles.keyKbd}>4</span>
                       <span>Easy</span>
