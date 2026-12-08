@@ -1,3 +1,5 @@
+import type { Bibble } from "./map";
+
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 
 export interface ReviewHistoryEntry {
@@ -6,6 +8,7 @@ export interface ReviewHistoryEntry {
   intervalDays: number;
   easeFactor: number;
   idempotencyKey?: string;
+  contentRevision?: string;
 }
 
 export interface NodeReviewRecord {
@@ -23,6 +26,7 @@ export interface NodeReviewRecord {
   lastRating: ReviewRating;
   algorithmVersion: string;
   lastIdempotencyKey?: string;
+  contentRevision?: string;
   history: ReviewHistoryEntry[];
   createdAt: string;
   updatedAt: string;
@@ -36,9 +40,11 @@ export interface SubmitReviewInput {
   rating: ReviewRating;
   idempotencyKey: string;
   reviewedAt?: string | Date;
+  expectedContentRevision?: string;
 }
 
 export interface DueReviewItem extends NodeReviewRecord {
+  contentSnapshot?: Bibble;
   isOverdue: boolean;
   overdueDays: number;
 }

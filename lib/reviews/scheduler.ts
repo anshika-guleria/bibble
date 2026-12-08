@@ -137,6 +137,7 @@ export function buildReviewRecord(
     intervalDays: schedule.intervalDays,
     easeFactor: schedule.easeFactor,
     idempotencyKey: input.idempotencyKey,
+    contentRevision: input.expectedContentRevision,
   };
 
   const id = `${input.mapId}:${input.nodeId}`;
@@ -157,6 +158,7 @@ export function buildReviewRecord(
     lastRating: input.rating,
     algorithmVersion: SM2_ALGORITHM_VERSION,
     lastIdempotencyKey: input.idempotencyKey,
+    contentRevision: input.expectedContentRevision ?? existing?.contentRevision,
     history: existing ? [...existing.history, historyEntry] : [historyEntry],
     createdAt: existing?.createdAt ?? nowIso,
     updatedAt: nowIso,

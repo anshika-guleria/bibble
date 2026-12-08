@@ -16,6 +16,7 @@ export interface SessionAnalytics {
   ratingDistribution: Record<ReviewRating, number>;
   cardsRequeuedCount: number;
   isComplete: boolean;
+  cardsSkippedCount: number;
 }
 
 /**
@@ -31,9 +32,11 @@ export class ReviewSessionManager {
   private currentIndex: number = 0;
   private state: SessionState = "idle";
   private requeuedCount: number = 0;
+  private skippedCount = 0;
+  private submissionKey: string | null = null;
 
   constructor(items: DueReviewItem[]) {
-    this.queue = Array.isArray(items) ? [...items] : [];
+    this.queue = Array.isArray(items) ? structuredClone(items) : [];
     if (this.queue.length > 0) {
       this.state = "idle";
     } else {
@@ -103,9 +106,10 @@ export class ReviewSessionManager {
       return { isSessionFinished: true, nextItem: null };
     }
 
-    const isFirstAttempt = !this.firstAttemptMap.has(currentItem.id);
+    const attemptIdentity = JSON.stringify([currentItem.id, currentItem.contentRevision ?? "legacy"]);
+    const isFirstAttempt = !this.firstAttemptMap.has(attemptIdentity);
     if (isFirstAttempt) {
-      this.firstAttemptMap.set(currentItem.id, rating);
+      this.firstAttemptMap.set(attemptIdentity, rating);
     }
 
     this.completedRecords.push({
@@ -120,6 +124,30 @@ export class ReviewSessionManager {
       this.requeuedCount++;
     }
 
+    this.advance();
+
+    return {
+      isSessionFinished: this.getState() === "finished",
+      nextItem: this.getCurrentItem(),
+    };
+  }
+
+  public getSubmissionKey(): string {
+    return this.submissionKey ??= crypto.randomUUID();
+  }
+  public replaceCurrentItem(item: DueReviewItem): void {
+    const current = this.getCurrentItem();
+    if (!current || current.mapId !== item.mapId || current.nodeId !== item.nodeId) throw new Error("Refresh must keep the same card identity");
+    this.queue[this.currentIndex] = structuredClone(item);
+    this.submissionKey = null;
+    this.state = "prompt";
+  }
+  public skipCurrent(): { isSessionFinished: boolean } {
+    if (this.getCurrentItem()) { this.skippedCount++; this.advance(); }
+    return { isSessionFinished: this.state === "finished" };
+  }
+  private advance(): void {
+    this.submissionKey = null;
     this.currentIndex++;
 
     // Check if the current queue pass is finished
@@ -137,10 +165,6 @@ export class ReviewSessionManager {
       this.state = "prompt";
     }
 
-    return {
-      isSessionFinished: this.state === "finished",
-      nextItem: this.getCurrentItem(),
-    };
   }
 
   /**
@@ -174,6 +198,7 @@ export class ReviewSessionManager {
       ratingDistribution: distribution,
       cardsRequeuedCount: this.requeuedCount,
       isComplete: this.state === "finished",
+      cardsSkippedCount: this.skippedCount,
     };
   }
 

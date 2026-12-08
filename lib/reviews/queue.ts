@@ -1,5 +1,6 @@
 import type { LearningMap } from "@/types/map";
 import type { DueReviewItem, NodeReviewRecord, SpacedReviewSummary } from "@/types/review";
+import { reviewContentRevision } from "./content";
 import { loadAllReviews } from "./storage";
 
 export interface GetDueQueueOptions {
@@ -23,7 +24,7 @@ function isNodeActiveAndCompleted(
   mapId: string,
   nodeId: string,
   maps: LearningMap[],
-): { isValid: boolean; nodeTitle?: string; mapTitle?: string } {
+): { isValid: boolean; nodeTitle?: string; mapTitle?: string; node?: LearningMap["bibbles"][number] } {
   const map = maps.find((m) => m.id === mapId);
   if (!map) return { isValid: false };
 
@@ -34,7 +35,7 @@ function isNodeActiveAndCompleted(
   const isCompleted = node.status === "completed" || (typeof node.progress === "number" && node.progress >= 100);
   if (!isCompleted) return { isValid: false };
 
-  return { isValid: true, nodeTitle: node.title, mapTitle: map.title };
+  return { isValid: true, nodeTitle: node.title, mapTitle: map.title, node };
 }
 
 /**
@@ -55,13 +56,16 @@ export function getDueReviews(
   const allRecords = loadAllReviews(storage, userId);
 
   // Validate records against currently active maps
-  const validRecords: (NodeReviewRecord & { nodeTitle: string; mapTitle: string })[] = [];
+  const validRecords: (NodeReviewRecord & { nodeTitle: string; mapTitle: string; contentSnapshot: LearningMap["bibbles"][number] })[] = [];
   for (const record of allRecords) {
     if (options.mapId && record.mapId !== options.mapId) continue;
-    const { isValid, nodeTitle, mapTitle } = isNodeActiveAndCompleted(record.mapId, record.nodeId, activeMaps);
-    if (isValid) {
+    const { isValid, nodeTitle, mapTitle, node } = isNodeActiveAndCompleted(record.mapId, record.nodeId, activeMaps);
+    if (isValid && node) {
       validRecords.push({
         ...record,
+        ...(record.contentRevision && record.contentRevision !== reviewContentRevision(node) ? { intervalDays: 0, repetitions: 0, nextReviewAt: now.toISOString() } : {}),
+        contentRevision: reviewContentRevision(node),
+        contentSnapshot: structuredClone(node),
         nodeTitle: nodeTitle ?? record.nodeTitle ?? "Review Node",
         mapTitle: mapTitle ?? record.mapTitle ?? "Learning Map",
       });

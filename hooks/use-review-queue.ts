@@ -10,17 +10,15 @@ import type { LearningMap, Bibble } from "@/types/map";
 import { sampleMaps } from "@/data/sample-maps";
 import { discoverReviews } from "@/lib/reviews/discovery";
 import {
-  notifyReviewChange,
   REVIEW_CHANGE_EVENT,
-  submitReviewIdempotent,
+  submitContentReview,
 } from "@/lib/reviews/storage";
-import { useMapSession, useMapStorage } from "@/components/auth/map-session-provider";
-import { getUserScopedKey } from "@/lib/maps/sync";
-import { getStoredMaps } from "@/lib/maps/local-storage";
+import { validateReviewCard } from "@/lib/reviews/content";
+import { readReviewMaps } from "@/lib/reviews/sources";
+import { useMapSession } from "@/components/auth/map-session-provider";
 
 export function useReviewQueue() {
   const userId = useMapSession();
-  const [deletedMapIds] = useMapStorage<string[]>("bibble-deleted-maps", []);
   const [ready, setReady] = useState(false);
   const [analytics, setAnalytics] = useState<{
     totalReviews: number;
@@ -39,12 +37,7 @@ export function useReviewQueue() {
   const loadData = useCallback(() => {
     if (typeof window === "undefined") return;
 
-    // Load active maps: sample maps + local storage maps
-    const storedMaps = getStoredMaps(getUserScopedKey("bibble-maps", userId));
-    const mapMap = new Map<string, LearningMap>();
-    for (const sample of sampleMaps) mapMap.set(sample.id, sample);
-    for (const stored of storedMaps) mapMap.set(stored.id, stored);
-    const maps = Array.from(mapMap.values()).filter(map => !deletedMapIds.includes(map.id));
+    const maps = readReviewMaps(window.localStorage, userId, sampleMaps);
     setActiveMaps(maps);
 
     const result = discoverReviews(window.localStorage, userId, maps);
@@ -52,7 +45,7 @@ export function useReviewQueue() {
     setDueItems(result.items);
     setSummary(result.summary);
     setReady(true);
-  }, [userId, deletedMapIds]);
+  }, [userId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -74,20 +67,22 @@ export function useReviewQueue() {
     };
   }, [loadData]);
 
+  const validateCard = useCallback((item: DueReviewItem) => validateReviewCard(item, userId, readReviewMaps(window.localStorage, userId, sampleMaps)), [userId]);
+  const getCurrentCard = useCallback((item: DueReviewItem): DueReviewItem | null => {
+    const maps = readReviewMaps(window.localStorage, userId, sampleMaps);
+    const map = maps.find(map => map.id === item.mapId);
+    if (!map) return null;
+    const single = { ...map, bibbles: map.bibbles.filter(node => node.id === item.nodeId) };
+    return discoverReviews(window.localStorage, userId, [single]).items.find(card => card.nodeId === item.nodeId) ?? null;
+  }, [userId]);
   const submitCardReview = useCallback(
-    (item: DueReviewItem, rating: ReviewRating) => {
-      if (typeof window === "undefined") return;
-      submitReviewIdempotent(window.localStorage, userId, {
-        mapId: item.mapId,
-        nodeId: item.nodeId,
-        nodeTitle: item.nodeTitle,
-        mapTitle: item.mapTitle,
-        rating,
-        idempotencyKey: crypto.randomUUID(),
-      });
-      notifyReviewChange();
-    },
-    [userId],
+    (item: DueReviewItem, rating: ReviewRating, idempotencyKey: string) => {
+      if (typeof window === "undefined") throw new Error("Review storage is unavailable");
+      return submitContentReview(window.localStorage, userId, item, {
+        mapId: item.mapId, nodeId: item.nodeId, nodeTitle: item.nodeTitle, mapTitle: item.mapTitle,
+        rating, idempotencyKey, expectedContentRevision: item.contentRevision,
+      }, readReviewMaps(window.localStorage, userId, sampleMaps));
+    }, [userId],
   );
 
   const getBibbleDetails = useCallback(
@@ -107,6 +102,8 @@ export function useReviewQueue() {
     activeMaps,
     refresh: loadData,
     submitCardReview,
+    validateCard,
+    getCurrentCard,
     getBibbleDetails,
   };
 }
